@@ -229,7 +229,7 @@ in a brief may be behind. Each step ends with a check; stop when one fails.
     the workflow with `dry_run=true`; it waits for CI on the commit, which
     takes a minute or two after a push, then prints the plan. A dry run
     needs no secret. The `PYPI_API_TOKEN` (or `NPM_TOKEN`) repository secret
-    is needed only for the real release, which the operator runs; check
+    is needed only for publication. Check
     with `gh secret list` and report whether it exists. If the run ends as
     `startup_failure` with no job log ("likely failed because of a workflow
     file issue"), the caller grants fewer `permissions` than the reusable
@@ -385,6 +385,7 @@ jobs:
       package: ${{ inputs.package }}
       bump: ${{ inputs.bump }}
       dry_run: ${{ inputs.dry_run }}
+      plan_first: ${{ !inputs.dry_run }}
       skip_ci_check: ${{ inputs.skip_ci_check }}
       skip_tests: ${{ inputs.skip_tests }}
       # node_version: "24"          # match the Node CI tests on when there is no .nvmrc (the reusable default is 22)
@@ -398,7 +399,7 @@ jobs:
 ```
 
 A repository with one package may hard-code `package:` and drop the input;
-its dispatch is then `gh workflow run release.yml -f bump=minor -f dry_run=true`
+its publication dispatch is `gh workflow run release.yml -f bump=minor -f dry_run=false`
 with no `package`, and the policy paragraph below is adjusted to match. A
 Python-only repository drops the `NPM_TOKEN` line. Keep all three
 permissions as written: the reusable job requests them, and
@@ -413,8 +414,9 @@ are documented in the README’s **Private registries** section.
 
 Consecutive releases reuse green CI across version-only commits; source,
 dependency and configuration changes still require fresh CI. Do not add
-`skip_ci_check` to work around ship's release commits. Dispatch packages one
-at a time after the previous run finishes; the input is a single package name.
+`skip_ci_check` to work around ship's release commits. For routine releases use one dispatch
+with `dry_run=false` and the caller's in-job plan check. Reserve separate previews
+for review. Where supported, select related Python packages together.
 See the README's release-workflow section for the exact reuse rule.
 
 ## A caller with native authentication setup
@@ -446,6 +448,7 @@ jobs:
           package: ${{ inputs.package }}
           bump: ${{ inputs.bump }}
           dry_run: ${{ inputs.dry_run }}
+          plan_first: ${{ !inputs.dry_run }}
 ```
 
 The action also accepts `ci_workflow`, `skip_ci_check` and `skip_tests`, with the
@@ -651,11 +654,11 @@ read it:
 > `ship` (habemus-papadum-ship) manages this repository's dependencies and
 > selected package releases. Projects with `versioning = false` retain their
 > versions and are never released. Each versioned package has its own version and tag; between releases the manifest says
-> `<last release>+dev`. Never edit a version field by hand. To release, ask
-> the operator; when they agree, run the release workflow
-> (`gh workflow run release.yml -f package=<name> -f bump=minor -f dry_run=false`,
-> after a `dry_run=true` to see the plan; npm packages by their scoped
-> name, a wording to drop in a Python-only repository). Do not publish
+> `<last release>+dev`. Never edit a version field by hand. When the task
+> calls for publication, dispatch the release workflow once with
+> `gh workflow run release.yml -f package=<name> -f bump=minor -f dry_run=false`.
+> The caller enables in-job plan verification. Use `dry_run=true` for a preview.
+> Use the scoped name for npm packages. Do not publish
 > from this machine. Do not update repositories that
 > consume a package you changed; their scheduled refresh does that. The one
 > exception: if your change needs a newer release of another of our

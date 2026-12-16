@@ -25,6 +25,9 @@ versioning/tagging but prevents upload.
 | Question | Command |
 | --- | --- |
 | Which packages exist, at what version, last tag | `uv run ship packages` |
+| Explain which projects and consumers are affected | `uv run ship affected --base origin/main` |
+| Show a CI plan without executing tests | `uv run ship ci plan --base origin/main` |
+| Run affected validation or full validation | `uv run ship test --affected --base origin/main` or `uv run ship test --all` |
 | What changed since each package's last release | `uv run ship changed` |
 | Run its selected maintenance checks without changing locks | `uv run ship deps verify` |
 | Is the repository within policy | `uv run ship deps check` |
@@ -42,11 +45,13 @@ too.
 - Never edit a Ship-managed version field by hand. `ship release` owns it; between
   releases it says `<last release>+dev`, and `ship deps check` reports
   anything else.
-- Never publish from this machine. When the task implies a release, ask the
-  operator; when they agree, run the repository's release workflow:
-  `gh workflow run release.yml -f package=<name> -f bump=minor -f dry_run=true`
-  to see the plan, then the same with `dry_run=false`. The workflow waits for
-  CI on the commit, publishes, tags, pushes and restores the `+dev` marker.
+- Never publish from this machine. When the task calls for a release, use
+  the repository's release workflow. Ship requires no separate approval.
+  For a requested release on a caller with in-job planning, dispatch once
+  with `gh workflow run release.yml -f package=<name> -f bump=minor -f dry_run=false`.
+  The same job plans and revalidates before publication. Use `dry_run=true`
+  for previews or when a repository requires a separate review. Keep the CI
+  gate, package build and verification. The workflow restores the `+dev` marker.
 - Do not update other repositories that consume a package you changed; their
   scheduled `ship deps refresh` does that. The one exception: when your change
   needs a newer release of another of our packages, raise that package's

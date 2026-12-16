@@ -48,8 +48,8 @@ Do the steps in order; each ends with a check (`ship packages`, `ship deps
 check`, `ship changed`, a dry-run release). The caller workflow, the CI
 snippet and the pre-commit entry are copied from the conventions, not from
 another repository. Commit once, push the commit and the baseline tags, run
-the workflow with `dry_run=true`, and leave the real release to the
-operator.
+the workflow with `dry_run=true`. Adoption ends with the plan unless
+the task includes releasing the package.
 
 ## Adding a package to a repository that already uses ship
 

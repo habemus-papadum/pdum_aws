@@ -168,6 +168,127 @@ are not uploaded. Ordinary dependency refresh does not update vendored code.
 
 ## Commands
 
+### Selecting validation work
+
+Run `uv run ship affected --base origin/main` to explain which projects need
+checks. `uv run ship ci plan --base origin/main` prints the same decision as JSON.
+`uv run ship test --affected --base origin/main` executes the selected commands
+from the repository root, stopping on failure. Omit the base to compare with the
+configured remote release branch. `uv run ship test --all` requests comprehensive
+validation. Install locked dependencies before testing.
+
+```toml
+[tool.ship.ci]
+always-test = ["uv run --locked ruff check ."]
+full-test = ["uv run --locked pytest", "pnpm build", "pnpm test"]
+
+[tool.ship.ci.paths]
+"contracts/*.json" = ["demo-api", "@demo/web"]
+
+[tool.ship.packages.demo-api]
+test = ["uv run --locked pytest packages/api"]
+test-dependencies = ["@demo/web"]
+ci-test = ["uv run --locked pytest packages/api tests/contracts"]
+
+[tool.ship.packages."@demo/web"]
+test = ["pnpm --filter @demo/web test"]
+```
+
+- Each change selects its closest workspace member, including private and
+  unversioned projects, plus any projects named by matching `ci.paths` globs.
+  A modified test or README inside a project selects its owner too. Use a
+  separate documentation job for incremental rendering.
+- Ship follows reverse dependencies transitively. It reads Python requirements,
+  extras, build requirements and groups, and npm regular, peer, optional and
+  development dependencies. In the example, changes to the web project also
+  test the Python API. Explicit test edges may form cycles.
+- A selected project's `ci-test` overrides its release `test` commands for CI only.
+  `always-test` runs first. Identical command strings run once. These settings
+  leave publication and weekly dependency acceptance unchanged.
+- Root inputs without explicit mappings, shared paths, unknown owners,
+  ambiguous graph or lock changes, missing history and missing project tests
+  select `full-test`. A full run without that setting fails before running any
+  commands. A changed uv resolution selects its old and new workspace consumers.
+  Ship follows old and new pnpm v9 snapshots to their workspace importers.
+  Global settings, root dependency changes and ambiguous resolutions select the full suite.
+- A local comparison uses the merge base, includes staged, unstaged and untracked
+  files, and sees both sides of renames. To compare a commit already on the remote
+  branch, supply its earlier base explicitly.
+- In GitHub Actions use `ship ci plan --github` with a full-history checkout,
+  `actions: read` and `GH_TOKEN` scoped to the planning step. On push it searches
+  the latest 100 runs of `ci.yml` for the nearest successful push or manual run
+  on the first-parent history. Pending, canceled and failed revisions do not
+  become baselines. Pull requests compare the checked-out merge with its base
+  parent. Manual runs, schedules and lookup failures request the full suite.
+
+The schema-1 output records `head`, `base`, `changed` paths, `direct` and
+`affected` project names, `full` and its `reasons`, per-project commands and
+reasons under `projects`, and the final `commands`. A full plan has the
+repository-wide commands in `commands`. Consumers should branch on `full`,
+never infer a successful check from an empty project list. Run only trusted
+checkout commands. Start by comparing the plan to full CI before changing
+required checks, and retain independent full validation on a schedule.
+
+### GitHub Actions job selection
+
+Use `ship ci plan --github --actions` in a read-only planning job. It writes
+`suites` (a JSON array), `base`, `digest` and `full` to GitHub outputs and a
+decision summary to the job. `SHIP_CI_MODE=affected` is the default. Set it
+to `shadow` to see the selection while running all checks, or `full` to use
+the complete suites. Schedules, manual runs, missing history and uncertain
+ownership retain comprehensive validation. A planner error fails the job.
+
+On full runs execute the repository's normal full jobs. For an affected plan,
+run each selected suite in a fresh checkout with installed dependencies.
+Pass the base, digest and suite through environment variables.
+
+```sh
+uv run --locked ship ci run --suite "$SUITE" --base "$BASE" --digest "$DIGEST" --receipt "$RUNNER_TEMP/ship-ci.json"
+```
+
+Each job recomputes the plan and refuses a mismatch. The Python job owns
+`always-test` even on a docs or npm change. The JavaScript job runs when
+an npm project is affected. The two jobs can run in parallel. Keep a nonempty
+`always-test` in a workspace using this matrix. A single comprehensive job
+can use `ship ci run --all --suite all` and the same receipt option.
+
+Set `full-projects` in `[tool.ship.ci]` for projects requiring the full suite,
+including when affected transitively. `docs-paths` lists repository-relative
+globs for prose checked by other means. Only .md, .mdx and .rst files are
+eligible. Shared paths and explicit project mappings take precedence.
+Do not include executable examples, fixture inputs or documentation tested
+inside a project in this list.
+
+### Reusing CI tests during publication
+
+In trusted push CI, upload the successful command receipt `ship-ci.json` as
+`ship-ci-${{ github.run_attempt }}-${{ matrix.suite }}` (use the suffix
+`all` for a single root package running the comprehensive job). The release
+action accepts `reuse_ci: true` when the locked CLI supports it. Use this
+only where identical commands have the same or stronger coverage in CI.
+
+Ship checks the successful ci.yml run, attempt, repository, branch, commit,
+suite and exact command hash. After the build, it compares tracked sources
+with the same commit allowing only the selected package's version and the
+corresponding uv workspace lock version. Missing, expired or mismatched
+evidence causes the release tests to run. The existing CI gate may accept
+a version-only ancestor, but the test receipt must match the exact commit.
+Coordinated, coupled, pre-build and tag-only releases always retain their
+test commands. Keep artifact and installation checks separate from reusable
+tests. Ship never executes a command supplied by an artifact.
+
+### Coordinating independent Python releases
+
+In a locked uv workspace, `ship release demo-client demo-models --bump minor --dry-run`
+previews two independent versions, dependency order and the new minimum versions
+between selected packages. The shared action takes `package: demo-client,demo-models`.
+For publication it can run the plan and revalidate it in one job
+with `plan_first: true` and `dry_run: false`. Keep the standalone dry run when
+the repository requires review. See the
+[coordinated release procedure](https://github.com/habemus-papadum/pdum_ship/blob/main/docs/coordinated-releases.md)
+for constraints, registry verification and interruption recovery.
+
+
 ### `ship release <package> --bump patch|minor|major`
 
 In order:
@@ -340,12 +461,13 @@ changes require fresh CI. The nearest commit with a CI run takes precedence;
 a pending or failed run cannot be hidden by an older green run. Both push and
 manually dispatched CI runs count.
 
-This lets consecutive per-package releases reuse the CI that tested their
-source. GitHub does not trigger push CI for ship's own `GITHUB_TOKEN` commits.
-Release build and test commands still run for every package unless explicitly
-skipped. Run packages sequentially, dispatching each after the previous run
-finishes so it starts from the updated branch. The `package` input accepts one
-name, not a comma-separated list.
+GitHub does not trigger push CI for Ship's own `GITHUB_TOKEN` commits.
+For routine releases on callers with `plan_first` enabled, use one dispatch with
+`dry_run=false`. The job plans and revalidates before publication. A separate
+`dry_run=true` invocation is for previews. Ship's own dispatch enables in-job
+planning and test reuse by default. Reusable workflows and actions keep both
+features opt-in for compatibility. Use comma-separated names only on callers
+configured for coordinated Python releases.
 
 The workflow uses Bash with `pipefail`, so a failed build, test or publish
 fails the job even though its output is copied into the step summary. These
