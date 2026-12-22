@@ -170,6 +170,10 @@ are not uploaded. Ordinary dependency refresh does not update vendored code.
 
 ### Selecting validation work
 
+For local feedback, choose checks that exercise what could break. A single
+test, a project command or an example can be enough. Ship can also identify
+consumers and reproduce CI coverage when a change affects several projects.
+
 Run `uv run ship affected --base origin/main` to explain which projects need
 checks. `uv run ship ci plan --base origin/main` prints the same decision as JSON.
 `uv run ship test --affected --base origin/main` executes the selected commands
@@ -205,9 +209,9 @@ test = ["pnpm --filter @demo/web test"]
 - A selected project's `ci-test` overrides its release `test` commands for CI only.
   `always-test` runs first. Identical command strings run once. These settings
   leave publication and weekly dependency acceptance unchanged.
-- Root inputs without explicit mappings, shared paths, unknown owners,
-  ambiguous graph or lock changes, missing history and missing project tests
-  select `full-test`. A full run without that setting fails before running any
+- Workspace manifests at the root, shared paths, ambiguous graph or lock
+  changes, missing history and missing project tests select `full-test`.
+  Unowned paths also select it by default. A full run without that setting fails before running any
   commands. A changed uv resolution selects its old and new workspace consumers.
   Ship follows old and new pnpm v9 snapshots to their workspace importers.
   Global settings, root dependency changes and ambiguous resolutions select the full suite.
@@ -222,21 +226,85 @@ test = ["pnpm --filter @demo/web test"]
   parent. Manual runs, schedules and lookup failures request the full suite.
 
 The schema-1 output records `head`, `base`, `changed` paths, `direct` and
-`affected` project names, `full` and its `reasons`, per-project commands and
+`affected` project names, `full` and its `reasons`, `ignored` documentation,
+`unowned` paths, the `skip` decision, per-project commands and
 reasons under `projects`, and the final `commands`. A full plan has the
 repository-wide commands in `commands`. Consumers should branch on `full`,
 never infer a successful check from an empty project list. Run only trusted
 checkout commands. Start by comparing the plan to full CI before changing
 required checks, and retain independent full validation on a schedule.
 
+### Choosing what requires CI
+
+An opt-in policy for a workspace with experiments, jobs and documentation
+can look like this. Merge these options into the existing CI table.
+
+```toml
+[tool.ship.ci]
+unowned-paths = "report"
+skip-empty = true
+docs-paths = ["README.md", "docs/**.md"]
+full-paths = [".github/workflows/ci.yml", "tools/check.py"]
+always-test = ["uv run --locked ship deps check"]
+full-test = ["uv run --locked pytest packages jobs", "pnpm test"]
+
+[tool.ship.ci.projects.import-data]
+paths = ["jobs/import-data/**"]
+dependencies = ["demo-api"]
+test = ["uv run --locked pytest jobs/import-data"]
+```
+
+- A CI project owns paths without needing a package manifest. Its name must
+  be unique. Set `ecosystem = "npm"` for the JavaScript suite. Python is the
+  default. Give it nonempty `paths` and `test` lists. Optional `dependencies`
+  names workspace members or other CI projects. Here, editing the job selects
+  its tests, while changing `demo-api` also selects the job as a consumer.
+  CI projects can appear in `ci.paths`, `test-dependencies` and `full-projects`.
+  They have no release identity. Include their tests in your full suite too.
+- `full-paths` requests comprehensive CI without marking packages changed
+  for release. `shared-paths` still affects both. These patterns take priority
+  over project mappings. Explicit mappings (including CI project paths) take
+  priority over `docs-paths`. Globs match repository-relative paths with
+  Python's `fnmatchcase`, so a star can span directory boundaries.
+- `unowned-paths` controls files left without a project or policy. The default
+  `"full"` selects all checks. `"report"` lists the files and continues with
+  known affected projects. `"error"` rejects the plan. Before turning on
+  `"report"`, map important inputs outside workspace members, including any
+  code in the root project. Keep periodic full runs to catch coverage gaps.
+- `skip-empty = true` omits even `always-test` when the plan has no affected
+  projects and no reason for full validation. The default is false. Local
+  `ship test --affected` exits successfully on a skipped plan.
+
 ### GitHub Actions job selection
 
 Use `ship ci plan --github --actions` in a read-only planning job. It writes
-`suites` (a JSON array), `base`, `digest` and `full` to GitHub outputs and a
+`suites` (a JSON array), `base`, `digest`, `skip` and `full` to GitHub outputs and a
 decision summary to the job. `SHIP_CI_MODE=affected` is the default. Set it
 to `shadow` to see the selection while running all checks, or `full` to use
-the complete suites. Schedules, manual runs, missing history and uncertain
-ownership retain comprehensive validation. A planner error fails the job.
+the complete suites. Schedules, manual runs, missing history and an empty
+Git comparison retain comprehensive validation. A planner error fails the job.
+
+When using `skip-empty`, pass the planner's `skip` output through the scope
+job and guard the entire matrix job. The plan and summary still run. The
+`suites` output retains a valid matrix placeholder on skipped plans. Skipped
+jobs produce no release evidence.
+
+```yaml
+jobs:
+  scope:
+    # Include the existing base, full and digest outputs here too.
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+      suites: ${{ steps.plan.outputs.suites }}
+    # Keep the checkout and the step with id "plan".
+  check:
+    needs: scope
+    if: needs.scope.outputs.skip != 'true'
+    strategy:
+      matrix:
+        suite: ${{ fromJSON(needs.scope.outputs.suites) }}
+    # Keep setup and validation in this job.
+```
 
 On full runs execute the repository's normal full jobs. For an affected plan,
 run each selected suite in a fresh checkout with installed dependencies.
@@ -247,7 +315,7 @@ uv run --locked ship ci run --suite "$SUITE" --base "$BASE" --digest "$DIGEST" -
 ```
 
 Each job recomputes the plan and refuses a mismatch. The Python job owns
-`always-test` even on a docs or npm change. The JavaScript job runs when
+`always-test` on every non-skipped plan. The JavaScript job runs when
 an npm project is affected. The two jobs can run in parallel. Keep a nonempty
 `always-test` in a workspace using this matrix. A single comprehensive job
 can use `ship ci run --all --suite all` and the same receipt option.

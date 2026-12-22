@@ -459,6 +459,14 @@ when its native authentication setup already supplies access.
 
 ## The CI snippet
 
+For per-project CI, see [choosing what requires CI](README.md#choosing-what-requires-ci).
+Register jobs without manifests as CI projects when their tests should run
+on changes to the job or its dependencies. Use `full-paths` for inputs that
+need broad CI coverage without changing package release selection. If you
+choose to report unowned paths, inspect the plan on representative changes
+first. Keep the full suite on a schedule. Developers can choose focused
+local checks based on the impact of each edit.
+
 `ship deps check` reads tags and lockfiles, so CI needs the full history and
 ship installed:
 

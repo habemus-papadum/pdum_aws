@@ -51,6 +51,14 @@ another repository. Commit once, push the commit and the baseline tags, run
 the workflow with `dry_run=true`. Adoption ends with the plan unless
 the task includes releasing the package.
 
+## Adjusting CI in an existing workspace
+
+Review [the selection policy](README.md#choosing-what-requires-ci).
+Use CI projects for jobs without package manifests. Preserve explicit
+coverage of shared inputs and include CI project tests in full runs.
+Check a documentation edit, an unowned path, a dependency change and a
+manual full run when adopting a policy that skips empty selections.
+
 ## Adding a package to a repository that already uses ship
 
 See [adding a package](conventions.md#adding-a-package). The new
